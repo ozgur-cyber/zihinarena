@@ -48,10 +48,10 @@ set search_path = ''
 as $$
 declare
   is_trusted boolean := (current_setting('app.zihinarena_trusted_rpc', true) = 'true');
-  caller_role text := coalesce(current_setting('role', true), '');
+  effective_user text := current_user;
 begin
   -- Allow postgres/service_role or explicit trusted RPCs to modify protected fields
-  if is_trusted or caller_role in ('postgres', 'service_role', 'supabase_admin') then
+  if is_trusted or effective_user in ('postgres', 'service_role', 'supabase_admin') then
     return new;
   end if;
 
