@@ -129,13 +129,36 @@ export function AuthPage() {
           description: 'ZihinArena\'ya hoş geldin.',
         });
         navigate('/', { replace: true });
+      } else if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setError(
+          'Bu e-posta adresi zaten kayıtlı ve doğrulanmış! "Giriş Yap" sekmesinden mevcut parolanla giriş yapabilir veya "Şifremi Unuttum" ile parolanı yenileyebilirsin.'
+        );
       } else {
         setInfoMessage(
-          'Kayıt başarılı! E-posta adresine bir doğrulama bağlantısı gönderdik. Lütfen gelen kutunu (ve gereksiz klasörünü) kontrol ederek hesabını doğrula.'
+          'Kayıt başarılı! E-posta adresine bir doğrulama bağlantısı gönderdik. Lütfen gelen kutunu (ve Spam/Gereksiz klasörünü) kontrol ederek hesabını doğrula.'
         );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kayıt işlemi başarısız oldu.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    if (!email.trim()) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const { error: err } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim(),
+        options: { emailRedirectTo: buildRedirectUrl('/auth?mode=login') },
+      });
+      if (err) throw new Error(err.message);
+      setInfoMessage('Doğrulama e-postası tekrar gönderildi. Lütfen gelen kutunu ve Spam klasörünü kontrol et.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'E-posta tekrar gönderilemedi.');
     } finally {
       setBusy(false);
     }
@@ -251,9 +274,21 @@ export function AuthPage() {
           )}
 
           {infoMessage && (
-            <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-sm text-emerald-600 dark:text-emerald-300 flex items-start gap-2.5">
-              <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
-              <span>{infoMessage}</span>
+            <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-sm text-emerald-600 dark:text-emerald-300 space-y-2">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+                <span>{infoMessage}</span>
+              </div>
+              {mode === 'register' && email.trim() && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleResendConfirmation()}
+                  className="text-xs font-bold underline hover:opacity-80 ml-7"
+                >
+                  Doğrulama e-postasını tekrar gönder
+                </button>
+              )}
             </div>
           )}
 
