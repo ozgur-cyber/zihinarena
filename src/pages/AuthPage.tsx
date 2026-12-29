@@ -9,7 +9,6 @@ import {
   Lock,
   Mail,
   RefreshCw,
-  ShieldCheck,
   User,
   UserCheck,
 } from 'lucide-react';
@@ -17,7 +16,18 @@ import { supabase } from '../lib/supabase';
 import { useAuthStore } from '../stores/useAuthStore';
 import { useToastStore } from '../stores/useToastStore';
 
-type AuthMode = 'login' | 'register' | 'verify_signup' | 'forgot' | 'verify_recovery' | 'reset';
+type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
+
+const PRODUCTION_SITE_URL = 'https://ozgur-cyber.github.io/zihinarena/';
+
+function getAuthRedirectUrl(): string {
+  const { hostname, origin } = window.location;
+  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return PRODUCTION_SITE_URL;
+  }
+  const base = import.meta.env.BASE_URL || '/';
+  return `${origin}${base.endsWith('/') ? base : `${base}/`}`;
+}
 
 export function AuthPage() {
   const [params] = useSearchParams();
@@ -27,9 +37,7 @@ export function AuthPage() {
 
   const initialMode = (params.get('mode') as AuthMode) || 'login';
   const [mode, setMode] = useState<AuthMode>(
-    ['login', 'register', 'verify_signup', 'forgot', 'verify_recovery', 'reset'].includes(initialMode)
-      ? initialMode
-      : 'login'
+    ['login', 'register', 'forgot', 'reset'].includes(initialMode) ? initialMode : 'login'
   );
 
   const [email, setEmail] = useState('');
@@ -37,7 +45,6 @@ export function AuthPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [otpCode, setOtpCode] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -79,16 +86,7 @@ export function AuthPage() {
         email: email.trim(),
         password,
       });
-      if (err) {
-        if (err.message.toLowerCase().includes('email not confirmed')) {
-          setMode('verify_signup');
-          setInfoMessage(
-            'Hesabın henüz doğrulanmamış. E-postana gelen 6 haneli doğrulama kodunu aşağıya gir veya yeni kod iste.'
-          );
-          return;
-        }
-        throw new Error(err.message);
-      }
+      if (err) throw new Error(err.message);
       await refreshUserData();
       pushToast({
         kind: 'success',
@@ -101,17 +99,14 @@ export function AuthPage() {
         err instanceof Error
           ? err.message.includes('Invalid login')
             ? 'E-posta veya parola hatalı.'
-            : err.message
+            : err.message.toLowerCase().includes('email not confirmed')
+              ? 'Lütfen önce e-posta adresine gönderilen doğrulama bağlantısına tıkla.'
+              : err.message
           : 'Giriş yapılamadı.'
       );
     } finally {
       setBusy(false);
     }
-  };
-
-  const buildRedirectUrl = (path: string) => {
-    const base = import.meta.env.BASE_URL || '/';
-    return `${window.location.origin}${base.replace(/\/$/, '')}${path}`;
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -138,7 +133,7 @@ export function AuthPage() {
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: buildRedirectUrl('/auth?mode=login'),
+          emailRedirectTo: getAuthRedirectUrl(),
           data: {
             username: cleanUser,
             display_name: displayName.trim() || cleanUser,
@@ -157,14 +152,12 @@ export function AuthPage() {
         navigate('/', { replace: true });
       } else if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
         setError(
-          'Bu e-posta adresi zaten kayıtlı ve doğrulanmış! "Giriş Yap" sekmesinden giriş yapabilir veya "Şifremi Unuttum" kullanabilirsin.'
+          'Bu e-posta adresi zaten kayıtlı ve doğrulanmış! "Giriş Yap" sekmesinden mevcut parolanla giriş yapabilirsin.'
         );
       } else {
-        setOtpCode('');
         setResendCooldown(60);
-        setMode('verify_signup');
         setInfoMessage(
-          `${email.trim()} adresine 6 haneli doğrulama kodunu gönderdik. Kodu aşağıya girerek hesabını hemen aktifleştir!`
+          'Kayıt başarılı! E-posta adresine doğrulama bağlantısı gönderdik. Bağlantıya tıkladığında doğrudan ZihinArena\'ya yönlendirilip oturumun açılacak.'
         );
       }
     } catch (err) {
@@ -174,43 +167,7 @@ export function AuthPage() {
     }
   };
 
-  const handleVerifySignupOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    const token = otpCode.replace(/\D/g, '').trim();
-    if (token.length < 6) {
-      setError('Lütfen e-postana gelen 6 haneli doğrulama kodunu eksiksiz gir.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const { error: err } = await supabase.auth.verifyOtp({
-        email: email.trim(),
-        token,
-        type: 'signup',
-      });
-      if (err) throw new Error(err.message);
-      await refreshUserData();
-      pushToast({
-        kind: 'success',
-        title: 'E-posta doğrulandı!',
-        description: "ZihinArena'ya hoş geldin.",
-      });
-      navigate('/', { replace: true });
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message.toLowerCase().includes('expired') || err.message.toLowerCase().includes('invalid')
-            ? 'Doğrulama kodu geçersiz veya süresi dolmuş. Lütfen kontrol et ya da yeni kod iste.'
-            : err.message
-          : 'Kod doğrulanamadı.'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResendSignupCode = async () => {
+  const handleResendConfirmation = async () => {
     if (!email.trim() || resendCooldown > 0) return;
     clearAlerts();
     setBusy(true);
@@ -218,12 +175,15 @@ export function AuthPage() {
       const { error: err } = await supabase.auth.resend({
         type: 'signup',
         email: email.trim(),
+        options: {
+          emailRedirectTo: getAuthRedirectUrl(),
+        },
       });
       if (err) throw new Error(err.message);
       setResendCooldown(60);
-      setInfoMessage('Yeni 6 haneli doğrulama kodu e-posta adresine gönderildi.');
+      setInfoMessage('Doğrulama bağlantısı tekrar gönderildi. Gelen kutunu ve Spam klasörünü kontrol et.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kod tekrar gönderilemedi.');
+      setError(err instanceof Error ? err.message : 'E-posta tekrar gönderilemedi.');
     } finally {
       setBusy(false);
     }
@@ -234,49 +194,15 @@ export function AuthPage() {
     clearAlerts();
     setBusy(true);
     try {
-      const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim());
-      if (err) throw new Error(err.message);
-      setOtpCode('');
-      setResendCooldown(60);
-      setMode('verify_recovery');
-      setInfoMessage(
-        `${email.trim()} adresine 6 haneli şifre yenileme kodu gönderdik. Kodu aşağıya girerek yeni parolanı belirle.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kod gönderilemedi.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleVerifyRecoveryOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAlerts();
-    const token = otpCode.replace(/\D/g, '').trim();
-    if (token.length < 6) {
-      setError('Lütfen e-postana gelen 6 haneli kodu gir.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const { error: err } = await supabase.auth.verifyOtp({
-        email: email.trim(),
-        token,
-        type: 'recovery',
+      const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: getAuthRedirectUrl(),
       });
       if (err) throw new Error(err.message);
-      setPassword('');
-      setConfirmPassword('');
-      setMode('reset');
-      setInfoMessage('Kod doğrulandı! Şimdi hesabın için yeni bir parola belirle.');
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message.toLowerCase().includes('expired') || err.message.toLowerCase().includes('invalid')
-            ? 'Kod geçersiz veya süresi dolmuş. Tekrar kod isteyebilirsin.'
-            : err.message
-          : 'Kod doğrulanamadı.'
+      setInfoMessage(
+        'Şifre yenileme bağlantısı e-posta adresine gönderildi. Bağlantıya tıkladığında doğrudan ZihinArena şifre belirleme ekranı açılacak.'
       );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bağlantı gönderilemedi.');
     } finally {
       setBusy(false);
     }
@@ -329,26 +255,18 @@ export function AuthPage() {
         >
           <div className="text-center space-y-2">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center mx-auto shadow-lg shadow-violet-600/30">
-              {mode === 'verify_signup' || mode === 'verify_recovery' ? (
-                <ShieldCheck className="w-6 h-6" />
-              ) : (
-                <Brain className="w-6 h-6" />
-              )}
+              <Brain className="w-6 h-6" />
             </div>
             <h1 className="text-2xl font-bold">
               {mode === 'login' && "ZihinArena'ya Giriş Yap"}
               {mode === 'register' && 'Ücretsiz Hesap Oluştur'}
-              {mode === 'verify_signup' && 'Doğrulama Kodunu Gir'}
               {mode === 'forgot' && 'Şifremi Unuttum'}
-              {mode === 'verify_recovery' && 'Yenileme Kodunu Gir'}
               {mode === 'reset' && 'Yeni Parola Belirle'}
             </h1>
             <p className="text-sm text-[var(--text-secondary)]">
               {mode === 'login' && 'İstatistiklerine, günlük serilerine ve 1v1 arenaya devam et.'}
               {mode === 'register' && 'Skorlarını kaydet, seviye atla ve arkadaşlarınla yarış.'}
-              {mode === 'verify_signup' && 'E-postana gönderdiğimiz 6 haneli kodu girerek kaydını tamamla.'}
-              {mode === 'forgot' && 'E-posta adresini gir, 6 haneli şifre yenileme kodu gönderelim.'}
-              {mode === 'verify_recovery' && 'E-postana gelen 6 haneli şifre yenileme kodunu aşağıya yaz.'}
+              {mode === 'forgot' && 'E-posta adresini gir, şifre yenileme bağlantısı gönderelim.'}
               {mode === 'reset' && 'Hesabın için güçlü bir yeni parola oluştur.'}
             </p>
           </div>
@@ -393,13 +311,27 @@ export function AuthPage() {
           )}
 
           {infoMessage && (
-            <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-sm text-emerald-600 dark:text-emerald-300 flex items-start gap-2.5">
-              <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
-              <span>{infoMessage}</span>
+            <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-sm text-emerald-600 dark:text-emerald-300 space-y-2">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+                <span>{infoMessage}</span>
+              </div>
+              {mode === 'register' && email.trim() && (
+                <button
+                  type="button"
+                  disabled={busy || resendCooldown > 0}
+                  onClick={() => void handleResendConfirmation()}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold underline hover:opacity-80 ml-7 disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {resendCooldown > 0
+                    ? `Tekrar gönder (${resendCooldown}s)`
+                    : 'Doğrulama bağlantısını tekrar gönder'}
+                </button>
+              )}
             </div>
           )}
 
-          {/* LOGIN */}
           {mode === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="space-y-1.5">
@@ -444,27 +376,15 @@ export function AuthPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="rounded border-[var(--border-strong)] accent-violet-600"
-                  />
-                  Oturumu açık tut
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('verify_signup');
-                    clearAlerts();
-                  }}
-                  className="text-xs font-semibold text-[var(--text-muted)] hover:text-violet-400"
-                >
-                  Doğrulama kodum var
-                </button>
-              </div>
+              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="rounded border-[var(--border-strong)] accent-violet-600"
+                />
+                Oturumu açık tut
+              </label>
 
               <button type="submit" disabled={busy} className="za-btn-primary w-full py-3 text-sm">
                 {busy ? 'Giriş Yapılıyor...' : 'Giriş Yap'}
@@ -472,7 +392,6 @@ export function AuthPage() {
             </form>
           )}
 
-          {/* REGISTER */}
           {mode === 'register' && (
             <form onSubmit={handleRegister} className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -554,73 +473,11 @@ export function AuthPage() {
               </div>
 
               <button type="submit" disabled={busy} className="za-btn-primary w-full py-3 text-sm mt-1">
-                {busy ? 'Kod Gönderiliyor...' : 'Kayıt Ol ve Kod Al'}
+                {busy ? 'Hesap Oluşturuluyor...' : 'Kayıt Ol'}
               </button>
             </form>
           )}
 
-          {/* VERIFY SIGNUP OTP */}
-          {mode === 'verify_signup' && (
-            <form onSubmit={handleVerifySignupOtp} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--text-secondary)]">E-posta Adresin</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="ornek@eposta.com"
-                  className="za-input"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                  6 Haneli Doğrulama Kodu
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={8}
-                  required
-                  autoFocus
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="000000"
-                  className="za-input text-center font-mono-num text-3xl font-extrabold tracking-[0.35em] py-4"
-                />
-              </div>
-
-              <button type="submit" disabled={busy || otpCode.length < 6} className="za-btn-primary w-full py-3.5 text-sm">
-                {busy ? 'Doğrulanıyor...' : 'Kodu Doğrula ve Giriş Yap'}
-              </button>
-
-              <div className="flex items-center justify-between pt-1 text-xs">
-                <button
-                  type="button"
-                  disabled={busy || resendCooldown > 0 || !email.trim()}
-                  onClick={() => void handleResendSignupCode()}
-                  className="inline-flex items-center gap-1.5 font-semibold text-violet-400 hover:underline disabled:opacity-50"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  {resendCooldown > 0 ? `Tekrar gönder (${resendCooldown}s)` : 'Kodu Tekrar Gönder'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    clearAlerts();
-                  }}
-                  className="font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  Girişe dön
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* FORGOT PASSWORD */}
           {mode === 'forgot' && (
             <form onSubmit={handleForgot} className="space-y-4">
               <div className="space-y-1.5">
@@ -635,7 +492,7 @@ export function AuthPage() {
                 />
               </div>
               <button type="submit" disabled={busy} className="za-btn-primary w-full py-3 text-sm">
-                {busy ? 'Kod Gönderiliyor...' : '6 Haneli Yenileme Kodu Gönder'}
+                {busy ? 'Gönderiliyor...' : 'Yenileme Bağlantısı Gönder'}
               </button>
               <button
                 type="button"
@@ -650,43 +507,6 @@ export function AuthPage() {
             </form>
           )}
 
-          {/* VERIFY RECOVERY OTP */}
-          {mode === 'verify_recovery' && (
-            <form onSubmit={handleVerifyRecoveryOtp} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                  6 Haneli Şifre Yenileme Kodu
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={8}
-                  required
-                  autoFocus
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="000000"
-                  className="za-input text-center font-mono-num text-3xl font-extrabold tracking-[0.35em] py-4"
-                />
-              </div>
-              <button type="submit" disabled={busy || otpCode.length < 6} className="za-btn-primary w-full py-3.5 text-sm">
-                {busy ? 'Kontrol Ediliyor...' : 'Kodu Onayla'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('forgot');
-                  clearAlerts();
-                }}
-                className="w-full text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                Geri dön
-              </button>
-            </form>
-          )}
-
-          {/* RESET PASSWORD */}
           {mode === 'reset' && (
             <form onSubmit={handleResetPassword} className="space-y-4">
               <div className="space-y-1.5">

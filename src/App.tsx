@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
-import { isSupabaseConfigured } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { useAuthStore } from './stores/useAuthStore';
 import { useThemeStore } from './stores/useThemeStore';
+import { useToastStore } from './stores/useToastStore';
 import { AppShell } from './components/layout/AppShell';
 import { ToastContainer } from './components/ui/Primitives';
 import { DashboardPage } from './pages/DashboardPage';
@@ -16,6 +17,28 @@ import { LeaderboardPage } from './pages/LeaderboardPage';
 import { StatsPage } from './pages/StatsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminPage } from './pages/AdminPage';
+
+function AuthEventRouter() {
+  const navigate = useNavigate();
+  const pushToast = useToastStore((s) => s.pushToast);
+
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        navigate('/auth?mode=reset', { replace: true });
+      } else if (event === 'SIGNED_IN' && window.location.hash.includes('type=signup')) {
+        pushToast({
+          kind: 'success',
+          title: 'E-posta adresin doğrulandı!',
+          description: "ZihinArena'ya hoş geldin, oturumun açıldı.",
+        });
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, [navigate, pushToast]);
+
+  return null;
+}
 
 export function App() {
   const initAuth = useAuthStore((s) => s.initAuth);
@@ -30,6 +53,8 @@ export function App() {
 
   return (
     <BrowserRouter basename={basename}>
+      <AuthEventRouter />
+
       {!isSupabaseConfigured && (
         <div className="bg-rose-600 text-white text-xs sm:text-sm py-2.5 px-4 flex items-center justify-center gap-2 font-medium">
           <AlertTriangle className="w-4 h-4 shrink-0" />
